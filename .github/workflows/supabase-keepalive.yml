@@ -1,10 +1,11 @@
-# Udržiava Supabase projekt bdelý: bezplatný projekt sa po 7 dňoch bez aktivity uspí.
-# Dvakrát do týždňa pošle malú požiadavku do databázy. Dá sa spustiť aj ručne (Actions → Run workflow).
+# Udržiava Supabase projekt bdelý: bezplatný projekt sa uspí, ak má za 7 dní málo aktivity.
+# Supabase odporúča "niekoľko požiadaviek denne" – preto 3× denne niekoľko skutočných dopytov do databázy.
+# Dá sa spustiť aj ručne (Actions → Run workflow).
 name: Supabase – udržiavanie v bdelom stave
 
 on:
   schedule:
-    - cron: "17 6 * * 1,4"   # pondelok a štvrtok ráno (UTC)
+    - cron: "17 */8 * * *"   # každý deň 3× (00:17, 08:17, 16:17 UTC)
   workflow_dispatch:
 
 permissions:
@@ -19,11 +20,18 @@ jobs:
           SUPABASE_URL: https://ivtgpardcsbftfbqryrd.supabase.co
           SUPABASE_KEY: sb_publishable_6bqMX1xWR6KL4HM-NszHhg_YaBrY_OX
         run: |
-          code=$(curl -s -o response.json -w "%{http_code}" \
-            "$SUPABASE_URL/rest/v1/odpocet?select=id&limit=1" \
-            -H "apikey: $SUPABASE_KEY" -H "Authorization: Bearer $SUPABASE_KEY")
-          echo "Odpoveď databázy: HTTP $code"
-          cat response.json; echo
+          # niekoľko bežných dopytov, aké robí aj aplikácia (program, stav, prihlásenie)
+          fail=0
+          for q in "odpocet?select=id,updated_at&limit=20" "odpocet?select=id,data&id=eq.setup" "odpocet?select=id,data&id=eq.state"; do
+            code=$(curl -s -o response.json -w "%{http_code}" "$SUPABASE_URL/rest/v1/$q" \
+              -H "apikey: $SUPABASE_KEY" -H "Authorization: Bearer $SUPABASE_KEY")
+            echo "Dopyt $q: HTTP $code ($(wc -c < response.json) B)"
+            [ "$code" = "200" ] || fail=1
+            sleep 2
+          done
+          code2=$(curl -s -o /dev/null -w "%{http_code}" "$SUPABASE_URL/auth/v1/health" -H "apikey: $SUPABASE_KEY")
+          echo "Prihlasovanie (auth): HTTP $code2"
+          code=$([ $fail = 0 ] && echo 200 || echo "chyba")
           if [ "$code" != "200" ]; then
             echo "::error::Databáza neodpovedala (HTTP $code). Ak je projekt v Supabase pozastavený (Paused), klikni tam na Restore project."
             exit 1
